@@ -1,0 +1,97 @@
+
+name: Build Latest acme-dns
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Build every day at 02:00 UTC
+    - cron: "0 2 * * *"
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build Linux binaries
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout workflow repository
+        uses: actions/checkout@v4
+
+      - name: Clone latest upstream acme-dns
+        run: |
+          git clone --depth 1 \
+            https://github.com/acme-dns/acme-dns.git source
+
+          cd source
+          echo "UPSTREAM_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      - name: Setup latest Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: source/go.mod
+          check-latest: true
+          cache: false
+
+      - name: Display versions
+        run: |
+          go version
+          echo "Upstream commit: $UPSTREAM_COMMIT"
+
+      - name: Build Linux binaries
+        run: |
+          mkdir -p release
+
+          cd source
+
+          for arch in amd64 arm64 arm; do
+            echo "Building Linux/$arch"
+
+            if [ "$arch" = "arm" ]; then
+              export GOARM=7
+            fi
+
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch \
+              go build -trimpath \
+              -ldflags="-s -w" \
+              -o "../release/acme-dns-linux-$arch" .
+
+            unset GOARM
+          done
+
+          cp config.cfg ../release/config.cfg
+          cp LICENSE ../release/LICENSE
+
+      - name: Generate checksums
+        run: |
+          cd release
+          sha256sum acme-dns-* > SHA256SUMS
+
+      - name: Publish latest release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Latest acme-dns builds
+          body: |
+            Automatically built from the latest
+            joohoi/acme-dns upstream source.
+
+            Upstream commit: ${{ env.UPSTREAM_COMMIT }}
+
+            Linux architectures:
+            - amd64
+            - arm64
+            - armv7
+          prerelease: false
+          make_latest: true
+          files: |
+            release/acme-dns-linux-amd64
+            release/acme-dns-linux-arm64
+            release/acme-dns-linux-arm
+            release/config.cfg
+            release/LICENSE
+            release/SHA256SUMS
